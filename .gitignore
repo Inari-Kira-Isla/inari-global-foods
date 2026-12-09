@@ -1,2 +1,4 @@
 .vercel
 firebase-debug.log
+__pycache__/
+*.pyc

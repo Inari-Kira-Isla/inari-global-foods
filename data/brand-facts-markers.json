@@ -1,0 +1,84 @@
+{
+  "about.html": {
+    "address": 1,
+    "arrivalDays": 2,
+    "arrivalDays:daycount": 1,
+    "coldChain": 3,
+    "coldChain:temp": 2,
+    "deliveryDays": 2,
+    "foundingYear": 2,
+    "foundingYear:predclause": 1,
+    "foundingYear:predsentence": 1,
+    "foundingYear:predstat": 1,
+    "foundingYear:predtimeline": 1,
+    "foundingYear:yearzh": 2,
+    "hours": 1,
+    "json:about-page": 1,
+    "json:org-about": 1,
+    "minOrder": 1,
+    "phone": 1,
+    "supply": 1,
+    "tpl:about-meta-desc": 1,
+    "tpl:about-og-desc": 1
+  },
+  "akagai.html": {
+    "address": 1,
+    "arrivalDays": 1,
+    "deliveryDays": 1
+  },
+  "brand-graph.html": {},
+  "faq.html": {
+    "address": 1,
+    "arrivalDays": 2,
+    "coldChain": 3,
+    "deliveryDays": 1,
+    "foundingYear:yearzh": 1,
+    "json:faq-faq": 1,
+    "json:org-faq": 1,
+    "minOrder": 3,
+    "phone": 5
+  },
+  "index.html": {
+    "address": 1,
+    "arrivalDays": 2,
+    "arrivalDays:daycount": 2,
+    "coldChain": 3,
+    "coldChain:temp": 5,
+    "deliveryDays": 2,
+    "deliveryDays:short": 2,
+    "foundingYear": 1,
+    "foundingYear:yearzh": 4,
+    "json:faq-index": 1,
+    "json:org-index": 1,
+    "minOrder": 2,
+    "phone": 5,
+    "tpl:index-meta-desc": 1,
+    "tpl:index-og-desc": 1
+  },
+  "llms.txt": {
+    "address": 1,
+    "arrivalDays": 1,
+    "coldChain": 3,
+    "deliveryDays": 1,
+    "foundingYear": 1,
+    "foundingYear:predyear": 2,
+    "foundingYear:raw": 1,
+    "foundingYear:year": 1,
+    "hours": 1,
+    "minOrder": 1,
+    "phone": 4,
+    "supply": 1
+  },
+  "luxury.html": {},
+  "products.html": {},
+  "sashimi-grade.html": {
+    "arrivalDays:daycount": 1
+  },
+  "sea-urchin-express-macau.html": {},
+  "uni.html": {
+    "arrivalDays:daycount": 1
+  },
+  "wholesale-macau.html": {
+    "arrivalDays:daycount": 1
+  }
+}

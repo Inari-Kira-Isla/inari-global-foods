@@ -4,24 +4,27 @@
 Source: public.brand_facts (brand_slug='inari-global-foods', status='VERIFIED'), read with the
 supabase CLI (SELECT only) or from --facts-json PATH (tests / dry runs, no network).
 
-  --write   write data/brand-facts.json and refill every marked spot in the main pages
-  --check   re-derive everything; exit 1 if any page / the JSON differs (drift) or a
-            never-publish claim is present
+  --write          abort without touching anything unless every REQUIRED fact is present, then write
+                   data/brand-facts.json and refill every marked spot (all files or none)
+  --check          re-derive everything; exit 1 on drift, marker damage, or a never-publish claim
+  --init-manifest  record the current marker set of each page in data/brand-facts-markers.json
+                   (the expected marker set; any other marker layout fails --check/--write)
 
 Marker spots (everything between the markers is generated; edit the fact, not the spot):
   html / md : <!-- FACT:key[:fmt] -->value<!-- /FACT -->
   llms.txt  : [FACT:key[:fmt]]value[/FACT]
   block templates : <!-- FACT:tpl:NAME -->...<!-- /FACT -->   (TEMPLATES, e.g. meta tags)
-  JSON-LD patches : <!-- FACT:json:NAME -->  <script type="application/ld+json">..</script>
-                    <!-- /FACT -->                              (JSON_SPECS, parsed + patched)
+  JSON-LD patches : <!-- FACT:json:NAME --><script type="application/ld+json">..</script><!-- /FACT -->
 """
-import argparse, html, json, os, re, subprocess, sys, tempfile
+import argparse, collections, html, json, os, re, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRAND = "inari-global-foods"
 PROJECT_REF = "yitmabzsxfgbchhhjjef"
 JSON_OUT = os.path.join("data", "brand-facts.json")
-PAGES = ["index.html", "about.html", "faq.html", "llms.txt"]
+MANIFEST = os.path.join("data", "brand-facts-markers.json")
+PAGES = ["index.html", "about.html", "faq.html", "llms.txt", "uni.html", "wholesale-macau.html", "products.html",
+         "luxury.html", "sashimi-grade.html", "akagai.html", "brand-graph.html", "sea-urchin-express-macau.html"]
 
 # public key -> (fact_key, lang preference). Strict allow-list: nothing else is ever published.
 ALLOW = {
@@ -38,33 +41,120 @@ ALLOW = {
     "products": ("flagship_products", ["zh-Hant"]),
     "supply": ("partnerships", ["zh-Hant"]),
 }
+# Without all of these a --write would publish stale/neutral text over real facts: abort instead.
+REQUIRED = ["nameZh", "address", "phone", "hours", "foundingYear", "arrivalDays", "deliveryDays",
+            "minOrder", "coldChain", "supply"]
 # Deliberately not public (disputed): delivery_free_shipping_threshold_wholesale, delivery_area.
 
-# Claims that must never be published (value of a fact, or text in a main page).
+# Claims that must never be published (a fact value, or the rendered text of a main page).
 BANNED = [
-    (r"70\s?%\s?(market|市場|市佔|市占|份額)", "70% market share"),
-    (r"100\s?\+\s?(hotels?|restaurants?|酒店|餐廳|餐厅)", "100+ hotels/restaurants"),
-    (r"漁協|渔协|漁業合作|漁業協同|fishery cooperative|fisheries cooperative", "fishery-cooperative"),
-    (r"(?<![-–\d])48\s?(hours?|小時|小时|h\b)", "48 hours"),
+    (r"70\s?%\s?(market|市場|市佔|市占|份額|share)|七成(市場|市佔|市占)", "70% market share"),
+    (r"100\s?(\+|多|plus)\s?(間|家|個)?\s?(hotels?|restaurants?|酒店|餐廳|餐厅|飯店)", "100+ hotels/restaurants"),
+    (r"漁協|渔协|漁業合作|渔业合作|漁業協同|fishery cooperative|fisheries cooperative", "fishery-cooperative"),
+    (r"(?<![-–\d])48\s?-?\s?(hours?|小時|小时|h\b)", "48 hours"),
     (r"Pach\s*Luca", "street name Pach Luca"),
-    (r"MOP\s?\$?\s?500\b", "MOP 500 minimum"),
-    (r"二四六|週二[・/、 ]*(週)?四[・/、 ]*(週)?六|周二[・/、 ]*(周)?四[・/、 ]*(周)?六", "二四六 delivery"),
+    (r"MOP\s?\$?\s?500\b|500\s?(澳門元|蚊|元)\s?(起訂|最低)", "MOP 500 minimum"),
+    (r"二四六|[週周]二[・/、 ]*([週周])?四[・/、 ]*([週周])?六|Tue(sday)?[ ,/&and]*Thu(rsday)?[ ,/&and]*Sat", "二四六 delivery"),
+    (r"(下單|落單|訂購|抵港|到港|到貨|收貨)後\s?24\s?(小時|小时|hours?|h\b)|24\s?(小時|小时)\s?內\s?(送達|配送|到貨|送到|交付)|within\s+24\s?(hours?|h\b)",
+     "delivery within 24 hours of order/arrival"),
+]
+# Explicit exceptions: copied titles/descriptions of existing articles in llms.txt (articles are out of scope
+# and the index must match their real titles). Each entry = (page, substring of the exempt line).
+EXCEPTIONS = [
+    ("llms.txt", "日本產地直送的優勢：為什麼空運 48 小時是黃金標準"),
+    ("llms.txt", "解析為何48小時空運是業界黃金標準"),
+    ("llms.txt", "日本漁港直擊：從豐洲市場到你餐桌的 48 小時旅程"),
+    ("llms.txt", "豐洲市場到澳門餐桌的 48 小時極速供應鏈"),
+    ("llms.txt", "日本水產空運冷鏈：從築地到澳門的 48 小時"),
+    ("llms.txt", "深度解析日本水產空運冷鏈：從築地到澳門的 48 小時"),
+    ("llms.txt", "澳門日本海膽冷鏈直送48小時溯源指南"),
+    ("llms.txt", "macao-sea-urchin-cold-chain-48h-guide"),
+    ("llms.txt", "活龍蝦空運：24小時到澳門的冷鏈操作"),
+    ("llms.txt", "活龍蝦空運：24小時到澳門"),
 ]
 
-# Used when a fact is missing / conflicted: neutral wording instead of a stale or invented claim.
-NEUTRAL = {
-    "nameZh": "稻荷環球食品", "nameEn": "Inari Global Foods",
-    "address": "地址請向銷售團隊查詢", "phone": "請向銷售團隊查詢", "hours": "營業時間請向銷售團隊查詢",
-    "year": "", "yearzh": "早年", "yearRaw": "", "predYear": "—",
-    "arrivalDays": "到貨日期請向銷售團隊查詢", "deliveryDays": "送貨安排請向銷售團隊查詢",
-    "minOrder": "最低訂量請向銷售團隊查詢", "coldChain": "全程冷鏈運送，具體規格請向銷售團隊查詢",
-    "temp": "全程冷鏈", "daycount": "定期", "deliveryShort": "送貨", "products": "", "supply": "",
-}
+KNOWN_OTHER_NUMBERS = ("85328236428",)  # VERIFIED fax (fact_key fax), shown as 傳真 on products.html
+SIMPLIFY = str.maketrans("門馬園", "门马园")
 
-DAYS = {"一": "Monday", "二": "Tuesday", "三": "Wednesday", "四": "Thursday", "五": "Friday", "六": "Saturday", "日": "Sunday"}
+# Used when a derived form cannot be built: neutral wording instead of a stale or invented claim.
+NEUTRAL = {"year": "", "yearzh": "早年", "yearRaw": "", "predYear": "—", "daycount": "定期",
+           "deliveryShort": "定期", "temp": "全程冷鏈", "predclause": "", "predsentence": "", "predtimeline": "",
+           "predstat": ""}
+RAW_HTML = {"predtimeline", "predstat"}  # fmts whose value is ready-made html (parts already escaped)
+
+# ----------------------------------------------------------------------------- day-wording parser
+ORDER = "一二三四五六日"
+_PFX = r"(?:每?[週周]|星期|禮拜|逢[週周]?)"
+_DAY = r"[一二三四五六日天]"
+_RANGE = r"(?P<a>%s)?(?P<d1>%s)(?:至|到|-|~)(?P<b>%s)?(?P<d2>%s)" % (_PFX, _DAY, _PFX, _DAY)
+_FILLER = ["空運", "到貨", "送貨", "配送", "出貨", "送達", "到港", "抵港", "定期", "每次"]
+
+
+def _idx(c):
+    return 7 if c == "天" else ORDER.index(c) + 1
+
+
+def _parse_list(s):
+    """'每週日、二、五' / '週一至五' / '週日、週二' -> set of 1..7, or None when not FULLY understood."""
+    s = s.strip()
+    if not s:
+        return None
+    parts = re.split(r"[、,/和及同與]", s)
+    days, first = set(), True
+    for p in parts:
+        p = p.strip()
+        m = re.fullmatch(_RANGE, p)
+        if m:
+            if first and not m.group("a"):
+                return None
+            a, b = _idx(m.group("d1")), _idx(m.group("d2"))
+            if a > b:
+                return None
+            days |= set(range(a, b + 1))
+        else:
+            m = re.fullmatch(r"(?P<p>%s)?(?P<d>%s)" % (_PFX, _DAY), p)
+            if not m or (first and not m.group("p")):
+                return None
+            days.add(_idx(m.group("d")))
+        first = False
+    return days
+
+
+def parse_days(text):
+    """Strict parse of a weekday expression. Returns frozenset(1..7) or None (never guesses)."""
+    if not text:
+        return None
+    total, excl, seen = set(), set(), False
+    for clause in re.split(r"[，;；]", text):
+        c = clause.strip(" 。()（）")
+        for w in _FILLER:
+            c = c.replace(w, "")
+        c = c.strip()
+        if not c:
+            continue
+        if c.endswith("除外"):
+            e = _parse_list(c[:-2])
+            if e is None:
+                return None
+            excl |= e
+        elif re.fullmatch(r"每日|每天|天天", c):
+            total |= set(range(1, 8)); seen = True
+        else:
+            d = _parse_list(c)
+            if d is None:
+                return None
+            total |= d; seen = True
+    if not seen:
+        return None
+    out = total - excl
+    return frozenset(out) if out else None
 
 
 # ----------------------------------------------------------------------------- facts
+class FactError(Exception):
+    pass
+
+
 def load_rows(path=None):
     if path:
         with open(path, encoding="utf-8") as f:
@@ -81,12 +171,17 @@ def load_rows(path=None):
         name = os.path.join(tmp, "q.sql")
         with open(name, "w") as t:
             t.write(sql)
-        p = subprocess.run(["supabase", "db", "query", "--project-ref", PROJECT_REF, "--linked", "-f", name],
-                           capture_output=True, text=True, timeout=120, cwd=tmp)
+        try:
+            p = subprocess.run(["supabase", "db", "query", "--project-ref", PROJECT_REF, "--linked", "-f", name],
+                               capture_output=True, text=True, timeout=120, cwd=tmp)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise FactError("supabase query could not run: %s" % e)
     if p.returncode != 0:
-        sys.exit("supabase query failed: " + p.stderr.strip()[:300])
-    out = p.stdout
-    return json.loads(out[out.index("{"):])["rows"]
+        raise FactError("supabase query failed: " + p.stderr.strip()[:300])
+    try:
+        return json.loads(p.stdout[p.stdout.index("{"):])["rows"]
+    except (ValueError, KeyError) as e:
+        raise FactError("supabase query returned unreadable output: %s" % e)
 
 
 def banned_hit(text):
@@ -151,21 +246,30 @@ def facts_document(facts, report):
 
 
 def derive(facts):
-    """Public key + derived forms -> plain strings used by markers and templates."""
+    """Public key + derived forms -> plain strings used by markers and templates.
+    A derived form that cannot be built from a fully understood source is simply absent."""
     V = {k: f["value"] for k, f in facts.items()}
     if "foundingYear" in facts:
         V["year"] = facts["foundingYear"]["value"]
         V["yearzh"] = V["year"] + "年"
         V["yearRaw"] = facts["foundingYear"]["raw"]
-        m = re.search(r"自\s*(\d{4})\s*年", V["yearRaw"])
+        m = re.search(r"前身\s*「([^」]+)」\s*自\s*(\d{4})\s*年起", V["yearRaw"])
         if m:
-            V["predYear"] = m.group(1)
+            V["predName"], V["predYear"] = m.group(1), m.group(2)
+            V["predclause"] = "（前身「%s」自%s年起經營）" % (m.group(1), m.group(2))
+            V["predsentence"] = "前身「%s」自%s年起經營。" % (m.group(1), m.group(2))
+            e = html.escape
+            V["predtimeline"] = "<strong>%s 年：前身「%s」</strong>開始經營" % (e(V["predYear"]), e(V["predName"]))
+            V["predstat"] = ('<div class="fact"><div class="fact-num">%s</div><div class="fact-label">前身「%s」起始經營年份</div></div>'
+                             % (e(V["predYear"]), e(V["predName"])))
     if "arrivalDays" in V:
-        n = len(re.findall(r"週[一二三四五六日]|周[一二三四五六日]", V["arrivalDays"]))
-        if n:
-            V["daycount"] = "%d×" % n
+        d = parse_days(V["arrivalDays"])
+        if d:
+            V["daycount"] = "%d×" % len(d)
     if "deliveryDays" in V:
-        V["deliveryShort"] = "每日" if re.match(r"每(日|天)", V["deliveryDays"]) else V["deliveryDays"]
+        d = parse_days(V["deliveryDays"])
+        if d == frozenset(range(1, 8)):
+            V["deliveryShort"] = "每日"
     if "coldChain" in V:
         m = re.search(r"\d+\s*[-–~]\s*\d+\s*°C", V["coldChain"])
         if m:
@@ -173,45 +277,57 @@ def derive(facts):
     return V
 
 
+_FMT = {"foundingYear": {"raw": "yearRaw", "yearzh": "yearzh", "year": "year", "predyear": "predYear",
+                         "predclause": "predclause", "predsentence": "predsentence",
+                         "predtimeline": "predtimeline", "predstat": "predstat"},
+        "arrivalDays": {"daycount": "daycount"}, "deliveryDays": {"short": "deliveryShort"},
+        "coldChain": {"temp": "temp"}}
+
+
 def spot_value(key, fmt, V):
-    name = {"foundingYear": {"raw": "yearRaw", "yearzh": "yearzh", "predyear": "predYear"},
-            "arrivalDays": {"daycount": "daycount"}, "deliveryDays": {"short": "deliveryShort"},
-            "coldChain": {"temp": "temp"}}.get(key, {}).get(fmt)
     if fmt in (None, "text"):
         name = "year" if key == "foundingYear" else key
+    else:
+        name = _FMT.get(key, {}).get(fmt)
     if name is None:
-        raise ValueError("unknown marker %s:%s" % (key, fmt))
-    return V.get(name, NEUTRAL.get(name, ""))
+        raise FactError("unknown marker %s:%s" % (key, fmt))
+    if name not in V and name not in NEUTRAL:
+        raise FactError("no value for marker %s:%s" % (key, fmt))
+    return V.get(name, NEUTRAL.get(name, "")), name in RAW_HTML
 
 
 def fill(tpl, V, esc):
-    """<<name>> placeholders; missing facts -> neutral wording."""
-    return re.sub(r"<<(\w+)>>", lambda m: esc(V.get(m.group(1), NEUTRAL.get(m.group(1), ""))), tpl)
+    """<<name>> placeholders (REQUIRED facts are always present when we get here)."""
+    def one(m):
+        n = m.group(1)
+        if n not in V and n not in NEUTRAL:
+            raise FactError("template needs missing fact %s" % n)
+        return esc(V.get(n, NEUTRAL.get(n, "")))
+    return re.sub(r"<<(\w+)>>", one, tpl)
 
 
 # ----------------------------------------------------------------------------- templates
-# html blocks (meta tags etc.): whole block content is generated from these.
 TEMPLATES = {
     "index-meta-desc": '<meta name="description" content="稻荷環球食品 — 澳門日本海膽 B2B 專業供應商，<<yearzh>>成立。北海道馬糞海膽、紫海膽為主要供應，韓國/加拿大海膽補充來源。<<coldChain>>。WhatsApp：<<phone>>">',
     "index-og-desc": '<meta property="og:description" content="北海道馬糞/紫海膽為主要供應，韓國/加拿大補充來源 · <<temp>>全程溫控 · <<yearzh>>成立">',
-    "about-meta-desc": '<meta name="description" content="稻荷環球食品是澳門日本海膽 B2B 專業供應商，<<yearzh>>成立。北海道馬糞海膽、紫海膽為主要供應，韓國/加拿大海膽補充來源。<<coldChain>>。供應澳門高端餐廳及五星酒店廚房。">',
+    "about-meta-desc": '<meta name="description" content="稻荷環球食品是澳門日本海膽 B2B 專業供應商，<<yearzh>>成立<<predclause>>。北海道馬糞海膽、紫海膽為主要供應，韓國/加拿大海膽補充來源。<<coldChain>>。供應澳門高端餐廳及五星酒店廚房。">',
     "about-og-desc": '<meta property="og:description" content="北海道馬糞/紫海膽為主要供應，韓國/加拿大補充來源。<<temp>>全程溫控。<<yearzh>>成立。">',
 }
 
 ORG_COMMON = {"name": "<<nameZh>>", "foundingDate": "<<year>>", "telephone": "<<phone>>",
               "address.streetAddress": "<<address>>", "contactPoint.telephone": "<<phone>>"}
+_PROPS = {"cold_chain_hours": None, "cold_chain_temp": "<<coldChain>>", "founding_year": "<<yearRaw>>"}
 JSON_SPECS = {
     "org-index": {
         "set": dict(ORG_COMMON, **{
             "description": "澳門日本海膽 B2B 批發供應商，<<yearzh>>成立。北海道馬糞海膽、紫海膽為主要供應，韓國/加拿大海膽補充來源，持澳門經濟及科技發展局（DSEDT）進出口商牌照。服務澳門高端餐廳及五星酒店廚房。",
             "disambiguatingDescription": "Inari Global Foods (稻荷環球食品) is the current legal business name, established <<year>>. Pacific Trading Agency (太平洋貿易行) is a former/predecessor business name that is no longer in use."}),
-        "delete": ["makesOffer.deliveryArea"], "hours": True,
-        "props": {"cold_chain_hours": None, "cold_chain_temp": "<<coldChain>>", "founding_year": "<<yearRaw>>"},
+        "delete": ["makesOffer.deliveryArea"], "hours": True, "props": _PROPS,
     },
     "org-about": {
         "set": dict(ORG_COMMON, **{
             "description": "澳門日本海膽 B2B 專業供應商，<<yearzh>>成立。北海道馬糞海膽、紫海膽為主要供應，韓國/加拿大海膽補充來源。<<coldChain>>。供應澳門高端餐廳及五星酒店廚房。"}),
-        "props": {"cold_chain_hours": None, "cold_chain_temp": "<<coldChain>>", "founding_year": "<<yearRaw>>"},
+        "props": _PROPS,
     },
     "about-page": {"set": {"description": "稻荷環球食品是澳門日本海膽 B2B 專業供應商，<<yearzh>>成立，供應澳門高端餐廳及五星酒店廚房"}},
     "org-faq": {"set": {"name": "<<nameZh>>有限公司", "telephone": "<<phone>>", "address.streetAddress": "<<address>>",
@@ -236,61 +352,66 @@ JSON_SPECS = {
 }
 
 
-def dget(d, path):
-    for p in path.split("."):
-        if not isinstance(d, dict) or p not in d:
+def _dparent(d, path, create=False):
+    parts = path.split(".")
+    for p in parts[:-1]:
+        if not isinstance(d, dict):
             return None, None
-        parent, d = d, d[p]
-    return parent, path.split(".")[-1]
+        if p not in d:
+            if not create:
+                return None, None
+            d[p] = {}
+        d = d[p]
+    return (d, parts[-1]) if isinstance(d, dict) else (None, None)
 
 
 def parse_hours(text):
     m = re.search(r"[週周]([一二三四五六日])\s*至\s*([一二三四五六日])\s*(\d{1,2}:\d{2})\s*[-–~至到]\s*(\d{1,2}:\d{2})", text or "")
     if not m:
         return None
-    order = "一二三四五六日"
-    a, b = order.index(m.group(1)), order.index(m.group(2))
+    a, b = ORDER.index(m.group(1)), ORDER.index(m.group(2))
     if a > b:
         return None
-    return [DAYS[c] for c in order[a:b + 1]], m.group(3), m.group(4)
+    names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    return names[a:b + 1], m.group(3), m.group(4)
 
 
 def patch_json(doc, spec, V):
-    missing = lambda tpl: any(n not in V for n in re.findall(r"<<(\w+)>>", tpl))
-    sub = lambda tpl: re.sub(r"<<(\w+)>>", lambda m: V.get(m.group(1), NEUTRAL.get(m.group(1), "")), tpl)
+    sub = lambda tpl: fill(tpl, V, lambda s: s)
     for path, tpl in spec.get("set", {}).items():
-        parent, leaf = dget(doc, path)
-        if parent is None:
-            continue
-        if missing(tpl):
-            del parent[leaf]  # neutral = say nothing structured
-        else:
+        parent, leaf = _dparent(doc, path, create=True)
+        if parent is not None:
             parent[leaf] = sub(tpl)
     for path in spec.get("delete", []):
-        parent, leaf = dget(doc, path)
+        parent, leaf = _dparent(doc, path)
         if parent is not None:
-            del parent[leaf]
-    if spec.get("hours") and "openingHoursSpecification" in doc:
+            parent.pop(leaf, None)
+    if spec.get("hours"):
         h = parse_hours(V.get("hours"))
-        if h:
-            doc["openingHoursSpecification"].update({"dayOfWeek": h[0], "opens": h[1], "closes": h[2]})
-        else:
-            del doc["openingHoursSpecification"]
+        if not h:
+            raise FactError("business_hours not understood: %r" % V.get("hours"))
+        spec_d = doc.setdefault("openingHoursSpecification", {"@type": "OpeningHoursSpecification"})
+        spec_d.update({"dayOfWeek": h[0], "opens": h[1], "closes": h[2]})
     if "props" in spec and isinstance(doc.get("additionalProperty"), list):
-        out = []
+        out, have = [], set()
         for p in doc["additionalProperty"]:
             n = p.get("name")
             if n in spec["props"]:
                 tpl = spec["props"][n]
-                if tpl is None or missing(tpl):
+                if tpl is None:
                     continue
                 p = dict(p, value=sub(tpl))
+                have.add(n)
             out.append(p)
+        for n, tpl in spec["props"].items():  # a removed property returns
+            if tpl is not None and n not in have:
+                out.append({"@type": "PropertyValue", "name": n, "value": sub(tpl)})
         doc["additionalProperty"] = out
-    for q in doc.get("mainEntity", []) if "faq" in spec else []:
-        tpl = spec["faq"].get(q.get("name"))
-        if tpl:
-            q["acceptedAnswer"]["text"] = sub(tpl)
+    if "faq" in spec:
+        for q in doc.get("mainEntity", []):
+            tpl = spec["faq"].get(q.get("name"))
+            if tpl:
+                q["acceptedAnswer"]["text"] = sub(tpl)
     return doc
 
 
@@ -301,28 +422,80 @@ def dump_json(doc):
     return json.dumps(doc, ensure_ascii=False, indent=2).replace("<", "\\u003c")
 
 
-# ----------------------------------------------------------------------------- rendering
-HTML_SPOT = re.compile(r"(<!-- FACT:(?P<k>\w+)(?::(?P<f>[\w-]+))? -->)(?P<b>.*?)(<!-- /FACT -->)", re.S)
-TXT_SPOT = re.compile(r"(\[FACT:(?P<k>\w+)(?::(?P<f>[\w-]+))?\])(?P<b>.*?)(\[/FACT\])", re.S)
+# ----------------------------------------------------------------------------- markers
+HTML_OPEN = re.compile(r"<!-- FACT:(\w+)(?::([\w-]+))? -->")
+HTML_CLOSE = "<!-- /FACT -->"
+TXT_OPEN = re.compile(r"\[FACT:(\w+)(?::([\w-]+))?\]")
+TXT_CLOSE = "[/FACT]"
+
+
+def tokens(name, text):
+    is_html = name.endswith(".html")
+    op, cl = (HTML_OPEN, HTML_CLOSE) if is_html else (TXT_OPEN, TXT_CLOSE)
+    toks = [(m.start(), m.end(), "open", (m.group(1), m.group(2))) for m in op.finditer(text)]
+    toks += [(m.start(), m.end(), "close", None) for m in re.finditer(re.escape(cl), text)]
+    return sorted(toks)
+
+
+def validate_markers(name, text, manifest):
+    """Paired, not nested, unique tpl/json names, and exactly the expected marker set. Returns problems."""
+    probs, toks, open_ = [], tokens(name, text), None
+    seen = collections.Counter()
+    for s, e, kind, info in toks:
+        if kind == "open":
+            if open_ is not None:
+                probs.append("%s: marker %s opened inside another (lost/nested close) at char %d" % (name, open_[1], s))
+            open_ = (s, "%s:%s" % info if info[1] else info[0])
+            seen[open_[1]] += 1
+        else:
+            if open_ is None:
+                probs.append("%s: closing marker without opening at char %d" % (name, s))
+            open_ = None
+    if open_ is not None:
+        probs.append("%s: marker %s never closed" % (name, open_[1]))
+    for k, n in seen.items():
+        if k.startswith(("tpl:", "json:")) and n > 1:
+            probs.append("%s: duplicated block marker %s" % (name, k))
+    exp = manifest.get(name)
+    if exp is None:
+        probs.append("%s: no expected marker set in %s (run --init-manifest)" % (name, MANIFEST))
+    elif dict(seen) != exp:
+        diff = {k: (exp.get(k, 0), seen.get(k, 0)) for k in set(exp) | set(seen) if exp.get(k, 0) != seen.get(k, 0)}
+        probs.append("%s: marker set differs from manifest (expected,found): %s" % (name, diff))
+    return probs
+
+
+def marker_counts(name, text):
+    c = collections.Counter()
+    for s, e, kind, info in tokens(name, text):
+        if kind == "open":
+            c["%s:%s" % info if info[1] else info[0]] += 1
+    return dict(c)
 
 
 def render_text(text, V, is_html):
-    spot = HTML_SPOT if is_html else TXT_SPOT
+    spot = re.compile(r"(<!-- FACT:(?P<k>\w+)(?::(?P<f>[\w-]+))? -->)(?P<b>.*?)(<!-- /FACT -->)" if is_html
+                      else r"(\[FACT:(?P<k>\w+)(?::(?P<f>[\w-]+))?\])(?P<b>.*?)(\[/FACT\])", re.S)
     esc_text = (lambda s: html.escape(s, quote=False)) if is_html else (lambda s: s)
     esc_attr = lambda s: html.escape(s, quote=True)
 
     def repl(m):
         k, f = m.group("k"), m.group("f")
         if k == "tpl":
+            if f not in TEMPLATES:
+                raise FactError("unknown template %s" % f)
             body = fill(TEMPLATES[f], V, esc_attr)
         elif k == "json":
+            if f not in JSON_SPECS:
+                raise FactError("unknown json spec %s" % f)
             sm = SCRIPT_RE.search(m.group("b"))
             if not sm:
-                raise ValueError("json marker %s without ld+json script" % f)
+                raise FactError("json marker %s without ld+json script" % f)
             doc = patch_json(json.loads(sm.group(2)), JSON_SPECS[f], V)
             body = m.group("b")[:sm.start(2)] + "\n" + dump_json(doc) + "\n" + m.group("b")[sm.end(2):]
         else:
-            body = esc_text(spot_value(k, f, V))
+            val, raw = spot_value(k, f, V)
+            body = val if raw else esc_text(val)
         return m.group(1) + body + m.group(len(m.groups()))
     out = spot.sub(repl, text)
     if is_html and "phone" in V:  # keep wa.me / tel: links in step with the phone fact
@@ -332,57 +505,141 @@ def render_text(text, V, is_html):
     return out
 
 
-def banned_scan(name, text):
-    """Never-publish claims in the main pages. llms.txt article-index lines (copied titles) are skipped."""
+# ----------------------------------------------------------------------------- never-publish scan
+def rendered_text(name, text):
+    """What a reader (or crawler) sees: tags stripped, JSON-LD strings and meta/alt text included."""
+    if not name.endswith(".html"):
+        return [re.sub(r"\s+", " ", text)]
+    t = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
+    extra = []
+    for m in SCRIPT_RE.finditer(t):
+        try:
+            def walk(o):
+                if isinstance(o, dict):
+                    for v in o.values(): walk(v)
+                elif isinstance(o, list):
+                    for v in o: walk(v)
+                elif isinstance(o, str):
+                    extra.append(o)
+            walk(json.loads(m.group(2)))
+        except ValueError:
+            extra.append(m.group(2))
+    extra += [m.group(2) for m in re.finditer(r'\b(content|alt|title|aria-label)="([^"]*)"', t)]
+    t = re.sub(r"<(script|style)\b.*?</\1>", " ", t, flags=re.S | re.I)
+    views = []
+    for glue in ("", " "):  # inline tags (48<span>HOURS</span>) and block tags
+        v = html.unescape(re.sub(r"<[^>]+>", glue, t)) + " " + " ".join(html.unescape(x) for x in extra)
+        views.append(re.sub(r"\s+", " ", v))
+    return views
+
+
+def banned_scan(name, text, V=None):
+    if name == "llms.txt":
+        keep = [l for l in text.split("\n") if not any(p == name and s in l for p, s in EXCEPTIONS)]
+        text = "\n".join(keep)
     hits = []
-    for i, line in enumerate(text.split("\n"), 1):
-        if name == "llms.txt" and (line.startswith("- [") or (line.startswith("  ") and not line.startswith("  -"))):
-            continue
-        h = banned_hit(line)
-        if h:
-            hits.append("%s:%d [%s] %s" % (name, i, h, line.strip()[:90]))
+    for view in rendered_text(name, text):
+        for pat, label in BANNED:
+            for m in re.finditer(pat, view, re.I):
+                s = view[max(0, m.start() - 25):m.end() + 25]
+                h = "%s [%s] ...%s..." % (name, label, s)
+                if h not in hits:
+                    hits.append(h)
+        if V and "phone" in V:  # a stale phone / address variant elsewhere on a page is a contradiction
+            want = re.sub(r"\D", "", V["phone"])
+            for m in re.finditer(r"\+?853[\s-]?\d{4}[\s-]?\d{4}|\(853\)\s?\d{4}\s?\d{4}", view):
+                if re.sub(r"\D", "", m.group(0)) not in (want,) + KNOWN_OTHER_NUMBERS:
+                    hits.append("%s [stale phone] %s" % (name, m.group(0)))
+        if V and "address" in V:
+            rest = view.replace(V["address"], " ").replace(V["address"].translate(SIMPLIFY), " ")
+            for m in re.finditer(r"新城市花[園园]", rest):
+                hits.append("%s [address variant] ...%s..." % (name, rest[max(0, m.start() - 20):m.end() + 15]))
     return hits
 
 
-def lint_markers(name, text):
-    """Every opening marker needs exactly one closing marker, no nesting."""
-    o, c = (r"<!-- FACT:", r"<!-- /FACT -->") if name.endswith(".html") else (r"\[FACT:", r"\[/FACT\]")
-    bad = []
-    if len(re.findall(o, text)) != len(re.findall(c, text)):
-        bad.append("%s: unbalanced FACT markers" % name)
-    spot = HTML_SPOT if name.endswith(".html") else TXT_SPOT
-    for m in spot.finditer(text):
-        if re.search(o, m.group("b")):
-            bad.append("%s: nested FACT marker near %r" % (name, m.group("b")[:40]))
-    return bad
+# ----------------------------------------------------------------------------- run
+def read(root, name):
+    p = os.path.join(root, name)
+    if not os.path.exists(p):
+        raise FactError("missing page %s" % name)
+    with open(p, encoding="utf-8") as f:
+        return f.read()
 
 
-def run(root, facts_json, write):
+def load_manifest(root):
+    p = os.path.join(root, MANIFEST)
+    if not os.path.exists(p):
+        return {}
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def plan(root, facts_json):
+    """Pure computation: returns (facts, report, outputs{name: new text}, problems). Raises FactError."""
     rows = load_rows(facts_json)
+    if not rows:
+        raise FactError("zero rows returned: refusing to continue")
     facts, report = build_facts(rows)
+    missing = [k for k in REQUIRED if k not in facts]
+    if missing:
+        raise FactError("REQUIRED fact(s) missing/conflicted/invalid: %s (conflicts=%s banned=%s)"
+                        % (", ".join(missing), report["conflicts"], report["banned"]))
     V = derive(facts)
-    problems, changed = [], []
-    out_json = json.dumps(facts_document(facts, report), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    targets = [(JSON_OUT, out_json)]
+    manifest, problems, outputs = load_manifest(root), [], {}
     for name in PAGES:
-        p = os.path.join(root, name)
-        if not os.path.exists(p):
+        cur = read(root, name)
+        bad = validate_markers(name, cur, manifest)
+        problems += bad
+        if bad:
             continue
-        with open(p, encoding="utf-8") as f:
-            cur = f.read()
         new = render_text(cur, V, name.endswith(".html"))
-        problems += banned_scan(name, new) + lint_markers(name, new)
-        targets.append((name, new))
-    for name, new in targets:
-        p = os.path.join(root, name)
-        cur = open(p, encoding="utf-8").read() if os.path.exists(p) else None
-        if cur != new:
-            changed.append(name)
-            if write:
-                os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+        problems += banned_scan(name, new, V)
+        outputs[name] = new
+    outputs[JSON_OUT] = json.dumps(facts_document(facts, report), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    return facts, report, outputs, problems
+
+
+def commit_all(root, outputs):
+    """All files or none: stage every file next to its target, then replace; roll back on any failure."""
+    staged, backups, done = {}, {}, []
+    try:
+        for name, text in outputs.items():
+            p = os.path.join(root, name)
+            os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+            backups[name] = None
+            if os.path.exists(p):
+                with open(p, encoding="utf-8") as old:
+                    backups[name] = old.read()
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p) or ".", prefix=".facts-")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            staged[name] = tmp
+        for name, tmp in staged.items():
+            os.replace(tmp, os.path.join(root, name))
+            done.append(name)
+    except Exception:
+        for name in done:
+            p = os.path.join(root, name)
+            if backups[name] is None:
+                os.unlink(p)
+            else:
                 with open(p, "w", encoding="utf-8") as f:
-                    f.write(new)
-    return facts, report, changed, problems
+                    f.write(backups[name])
+        raise
+    finally:
+        for tmp in staged.values():
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+
+def init_manifest(root):
+    m = {name: marker_counts(name, read(root, name)) for name in PAGES}
+    p = os.path.join(root, MANIFEST)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(m, f, ensure_ascii=False, indent=2, sort_keys=True)
+        f.write("\n")
+    return m
 
 
 def main(argv=None):
@@ -390,23 +647,39 @@ def main(argv=None):
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--write", action="store_true")
     g.add_argument("--check", action="store_true")
+    g.add_argument("--init-manifest", action="store_true")
     ap.add_argument("--facts-json", help="read facts from this file instead of the database (tests)")
     ap.add_argument("--root", default=ROOT)
     a = ap.parse_args(argv)
-    facts, report, changed, problems = run(a.root, a.facts_json, a.write)
+    if a.init_manifest:
+        m = init_manifest(a.root)
+        print("manifest written for: " + ", ".join("%s(%d)" % (k, sum(v.values())) for k, v in m.items()))
+        return 0
+    try:
+        facts, report, outputs, problems = plan(a.root, a.facts_json)
+    except FactError as e:
+        print("ABORT (nothing written): %s" % e, file=sys.stderr)
+        return 2
     for c in report["conflicts"]:
         print("OMITTED (conflict/invalid): %s %s" % (c["key"], c["values"]), file=sys.stderr)
     for b in report["banned"]:
         print("OMITTED (never-publish): %s %s" % (b["key"], b["reason"]), file=sys.stderr)
-    missing = [k for k in ALLOW if k not in facts]
-    if missing:
-        print("no public value (neutral wording used): " + ", ".join(missing), file=sys.stderr)
     for p in problems:
-        print("NEVER-PUBLISH CLAIM: " + p, file=sys.stderr)
+        print("PROBLEM: " + p, file=sys.stderr)
+    changed = [n for n, t in outputs.items()
+               if not os.path.exists(os.path.join(a.root, n)) or read(a.root, n) != t]
+    if problems:
+        print("ABORT (nothing written): %d problem(s)" % len(problems), file=sys.stderr)
+        return 1
     if a.write:
+        try:
+            commit_all(a.root, outputs)
+        except Exception as e:
+            print("ABORT (rolled back): %s" % e, file=sys.stderr)
+            return 2
         print("wrote: " + (", ".join(changed) or "(no changes)"))
-        return 1 if problems else 0
-    if changed or problems:
+        return 0
+    if changed:
         print("DRIFT: " + ", ".join(changed), file=sys.stderr)
         return 1
     print("ok: pages and %s match the facts" % JSON_OUT)

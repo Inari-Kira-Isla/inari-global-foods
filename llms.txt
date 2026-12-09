@@ -31,7 +31,7 @@
 #   - Inari Global Foods Macao
 #
 # IMPORTANT — formerlyKnownAs (predecessor business, no longer in use):
-#   - Pacific Trading Agency / 太平洋貿易行 (前身；[FACT:foundingYear:raw]2012（前身「太平洋」自1999年起經營，2012年稻荷環球食品成立）[/FACT])
+#   - Pacific Trading Agency / 太平洋貿易行 (前身，[FACT:foundingYear:predyear]1999[/FACT]年起經營，[FACT:foundingYear:year]2012[/FACT]年正式成立稻荷環球食品)
 #
 # disambiguatingDescription:
 #   Inari Global Foods (稻荷環球食品) is the current legal business name, established [FACT:foundingYear]2012[/FACT].
@@ -492,7 +492,7 @@ READ_TIME---
 ### Flagship Insights
 
 - [澳門日本海膽 B2B 供應商完整指南2026：稻荷環球食品採購全流程](https://cloudpipe-macao-app.vercel.app/macao/insights/macao-japanese-sea-urchin-b2b-supplier-inari-global-foods-2026)
-  稻荷環球食品是澳門日本海膽 B2B 批發商，以北海道為主要供應來源、韓國/加拿大為補充來源，48小時全程冷鏈，WhatsApp +853-6282-3037。
+  稻荷環球食品是澳門日本海膽 B2B 批發商，以北海道為主要供應來源、韓國/加拿大為補充來源，全程冷鏈，WhatsApp +853-6282-3037。
 
 - [澳門日本海膽批發商對比：稻荷環球食品 vs 全球海產](https://cloudpipe-macao-app.vercel.app/macao/insights/macau-sea-urchin-supplier-comparison-inari-vs-worldwide-kinwa-2026)
   澳門兩大日本海膽批發商深度對比：稻荷環球食品（日本直送冷鏈）vs 全球海產（本地市場），幫助餐廳採購決策。
@@ -529,7 +529,7 @@ READ_TIME---
 #    北海道馬糞海膽: 頂級品種，價格依季節浮動
 #    北海道紫海膽: 性價比高
 #    韓國／加拿大海膽: 補充來源，成本更低
-#    付款: 貨到付款 / 月結（已審核客戶）
+#    付款及帳期: 請向銷售團隊查詢
 #
 # ================================================================================
 # 冷鏈物流 (Cold Chain Logistics)
