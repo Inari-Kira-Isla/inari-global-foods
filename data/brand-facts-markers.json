@@ -23,8 +23,16 @@
   },
   "akagai.html": {
     "address": 1,
+    "akagaiFrequency:count": 1,
+    "akagaiFrequency:full": 3,
+    "akagaiFrequency:num": 1,
+    "akagaiFrequency:short": 2,
     "arrivalDays": 1,
-    "deliveryDays": 1
+    "deliveryDays": 1,
+    "json:akagai-faq": 1,
+    "json:akagai-product": 1,
+    "minOrder": 3,
+    "tpl:akagai-og-desc": 1
   },
   "brand-graph.html": {},
   "faq.html": {
@@ -36,7 +44,8 @@
     "json:faq-faq": 1,
     "json:org-faq": 1,
     "minOrder": 3,
-    "phone": 5
+    "phone": 5,
+    "supply:route": 1
   },
   "index.html": {
     "address": 1,
@@ -81,9 +90,20 @@
   },
   "sea-urchin-express-macau.html": {},
   "uni.html": {
-    "arrivalDays:daycount": 1
+    "arrivalDays:daycount": 1,
+    "coldChain:temp": 2,
+    "json:uni-faq": 1,
+    "minOrder": 1,
+    "supply:route": 2
   },
   "wholesale-macau.html": {
-    "arrivalDays:daycount": 1
+    "arrivalDays:daycount": 1,
+    "coldChain:temp": 2,
+    "json:wholesale-faq": 1,
+    "json:wholesale-service": 1,
+    "minOrder": 3,
+    "supply:route": 2,
+    "tpl:wholesale-meta-desc": 1,
+    "tpl:wholesale-og-desc": 1
   }
 }

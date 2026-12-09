@@ -23,7 +23,8 @@ BASE = [row("brand_name_zh", "稻荷環球食品"), row("brand_name_en", "Inari 
         row("arrival_days", "每週日、週二、週五空運到貨"), row("delivery_days", "每日送貨"),
         row("delivery_min_order_wholesale", "批發不設最低訂量"),
         row("cold_chain_spec", "24小時日本→澳門，IoT溫度傳感器全程監控（2-5°C）"),
-        row("flagship_products", "海膽"), row("partnerships", "北海道產地，經東京豐洲市場直送")]
+        row("flagship_products", "海膽"), row("partnerships", "北海道產地，經東京豐洲市場直送；供應澳門高端餐廳及五星酒店廚房"),
+        row("akagai_arrival_frequency", "每週兩次（到港日視乎航班，請提前確認）——僅限赤貝（Akagai）到港頻率，不代表其他品項")]
 
 
 def facts_of(rows):
@@ -90,7 +91,50 @@ class Build(unittest.TestCase):
         self.assertNotIn("foundingYear", f)
 
 
+class Akagai(unittest.TestCase):
+    AK = "akagai_arrival_frequency"
+
+    def test_derived_forms_and_scope_note_kept_out(self):
+        v = facts_of(BASE)
+        self.assertEqual(v["akagaiFreq"], "每週兩次")
+        self.assertEqual(v["akagaiFull"], "每週兩次（到港日視乎航班，請提前確認）")
+        self.assertEqual((v["akagaiNum"], v["akagaiCount"]), ("每週 2 次", "2×"))
+        self.assertNotIn("不代表", v["akagaiFull"])
+        self.assertEqual(v["route"], "北海道產地，經東京豐洲市場直送")  # not the customer-claim half
+        self.assertEqual(v["daycount"], "3×")  # shop-wide schedule untouched by the akagai row
+
+    def test_not_verified_or_unparsed_gives_neutral_without_frequency(self):
+        for rows in ([r for r in BASE if r["fact_key"] != self.AK] + [row(self.AK, "每週兩次", status="DRAFT")],
+                     [r for r in BASE if r["fact_key"] != self.AK],
+                     [r for r in BASE if r["fact_key"] != self.AK] + [row(self.AK, "視乎航班，不定期")]):
+            v = facts_of(rows)
+            txt = bf.render_text("[FACT:akagaiFrequency:short]x[/FACT]|[FACT:akagaiFrequency:full]x[/FACT]|"
+                                 "[FACT:akagaiFrequency:num]x[/FACT]|[FACT:akagaiFrequency:count]x[/FACT]", v, False)
+            self.assertNotRegex(txt, r"每週|2|兩")
+            self.assertIn("定期", txt)
+        v = facts_of(BASE)
+        self.assertNotIn("每週日", bf.render_text("[FACT:akagaiFrequency:full]x[/FACT]", v, False))
+
+    def test_pages_keep_akagai_and_shopwide_separate(self):
+        t = open(os.path.join(REPO, "akagai.html"), encoding="utf-8").read()
+        self.assertNotRegex(t, "日本日本|漁港")
+        for bare in ("每週兩次", "每週 2 次"):  # every mention must sit inside a marker
+            outside = re.sub(r"<!-- FACT:.*?<!-- /FACT -->", "", t, flags=re.S)
+            self.assertNotIn(bare, outside)
+        self.assertIn("全店到貨及送貨", t)
+        self.assertIn("僅限赤貝", t)
+
+    def test_main_pages_have_no_hardcoded_min_order_or_port_claims(self):
+        for n in ("uni.html", "wholesale-macau.html", "about.html", "faq.html"):
+            t = open(os.path.join(REPO, n), encoding="utf-8").read()
+            self.assertNotRegex(t, "高門檻|最小起訂量低|日本漁港")
+
+
 class BannedScan(unittest.TestCase):
+    def test_chinese_numeral_48_and_inline_script(self):
+        self.assertTrue(bf.banned_scan("x.html", "<p>僅需四十八小時</p>"))
+        self.assertTrue(bf.banned_scan("x.html", "<script>h.innerHTML='僅需四十八小時'</script>"))
+
     def test_across_tags_lines_and_jsonld(self):
         for html in ["<p>48<span>HOURS</span></p>", "<p>48\n   HOURS 冷鏈</p>", "<div>48</div><div>小時</div>",
                      "<p>delivery within 24 hours of arrival</p>", "<p>48-Hour air</p>", "<p>抵澳後 24 小時內配送</p>",

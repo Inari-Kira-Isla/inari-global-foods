@@ -8,6 +8,12 @@
       "updated_at": "2026-06-21",
       "value": "澳門巴波沙大馬路新城市花園18座地下"
     },
+    "akagaiFrequency": {
+      "fact_key": "akagai_arrival_frequency",
+      "lang": "zh-Hant",
+      "updated_at": "2026-09-25",
+      "value": "每週兩次（到港日視乎航班，請提前確認）——僅限赤貝（Akagai）到港頻率，不代表其他品項"
+    },
     "arrivalDays": {
       "fact_key": "arrival_days",
       "lang": "zh-Hant",

@@ -40,6 +40,8 @@ ALLOW = {
     "coldChain": ("cold_chain_spec", ["zh-Hant"]),
     "products": ("flagship_products", ["zh-Hant"]),
     "supply": ("partnerships", ["zh-Hant"]),
+    # optional: akagai-only arrival frequency; never to be read as the shop-wide schedule (arrivalDays)
+    "akagaiFrequency": ("akagai_arrival_frequency", ["zh-Hant"]),
 }
 # Without all of these a --write would publish stale/neutral text over real facts: abort instead.
 REQUIRED = ["nameZh", "address", "phone", "hours", "foundingYear", "arrivalDays", "deliveryDays",
@@ -52,6 +54,7 @@ BANNED = [
     (r"100\s?(\+|多|plus)\s?(間|家|個)?\s?(hotels?|restaurants?|酒店|餐廳|餐厅|飯店)", "100+ hotels/restaurants"),
     (r"漁協|渔协|漁業合作|渔业合作|漁業協同|fishery cooperative|fisheries cooperative", "fishery-cooperative"),
     (r"(?<![-–\d])48\s?-?\s?(hours?|小時|小时|h\b)", "48 hours"),
+    (r"四十八\s?小[時时]", "48 hours (numerals)"),
     (r"Pach\s*Luca", "street name Pach Luca"),
     (r"MOP\s?\$?\s?500\b|500\s?(澳門元|蚊|元)\s?(起訂|最低)", "MOP 500 minimum"),
     (r"二四六|[週周]二[・/、 ]*([週周])?四[・/、 ]*([週周])?六|Tue(sday)?[ ,/&and]*Thu(rsday)?[ ,/&and]*Sat", "二四六 delivery"),
@@ -79,7 +82,9 @@ SIMPLIFY = str.maketrans("門馬園", "门马园")
 # Used when a derived form cannot be built: neutral wording instead of a stale or invented claim.
 NEUTRAL = {"year": "", "yearzh": "早年", "yearRaw": "", "predYear": "—", "daycount": "定期",
            "deliveryShort": "定期", "temp": "全程冷鏈", "predclause": "", "predsentence": "", "predtimeline": "",
-           "predstat": ""}
+           "predstat": "",
+           "route": "日本產地直採", "akagaiFreq": "定期", "akagaiFull": "定期空運，到港日請提前向稻荷確認",
+           "akagaiNum": "定期", "akagaiCount": "—"}
 RAW_HTML = {"predtimeline", "predstat"}  # fmts whose value is ready-made html (parts already escaped)
 
 # ----------------------------------------------------------------------------- day-wording parser
@@ -270,6 +275,19 @@ def derive(facts):
         d = parse_days(V["deliveryDays"])
         if d == frozenset(range(1, 8)):
             V["deliveryShort"] = "每日"
+    if "supply" in V:  # route only = text before the first ； (the rest is a separate customer claim)
+        r = V["supply"].split("；")[0].strip()
+        if r:
+            V["route"] = r
+    if "akagaiFrequency" in V:  # only the leading "每週N次" part; the scope note stays out of page text
+        main = V["akagaiFrequency"].split("——")[0].strip()
+        m = re.match(r"(每[週周]([一二兩三四五六七\d]))次", main)
+        if m:
+            n = {"一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7}.get(m.group(2)) or int(m.group(2))
+            V["akagaiFreq"] = m.group(1) + "次"
+            V["akagaiFull"] = main
+            V["akagaiNum"] = "每週 %d 次" % n
+            V["akagaiCount"] = "%d×" % n
     if "coldChain" in V:
         m = re.search(r"\d+\s*[-–~]\s*\d+\s*°C", V["coldChain"])
         if m:
@@ -281,7 +299,8 @@ _FMT = {"foundingYear": {"raw": "yearRaw", "yearzh": "yearzh", "year": "year", "
                          "predclause": "predclause", "predsentence": "predsentence",
                          "predtimeline": "predtimeline", "predstat": "predstat"},
         "arrivalDays": {"daycount": "daycount"}, "deliveryDays": {"short": "deliveryShort"},
-        "coldChain": {"temp": "temp"}}
+        "coldChain": {"temp": "temp"}, "supply": {"route": "route"},
+        "akagaiFrequency": {"short": "akagaiFreq", "full": "akagaiFull", "num": "akagaiNum", "count": "akagaiCount"}}
 
 
 def spot_value(key, fmt, V):
@@ -350,6 +369,29 @@ JSON_SPECS = {
         "如何保存海膽？新鮮海膽保存期多長？": "新鮮活海膽需保存於2-4°C冷藏環境，建議收貨後24-48小時內食用以保持最佳風味。板海膽（木盒裝）冷藏可保存3-5天。冷凍海膽須保持於-18°C以下，可保存6-12個月，解凍後需立即使用。稻荷冷鏈規格：<<coldChain>>。",
         "稻荷成立多久了？": "<<nameZh>>有限公司於<<yearzh>>成立，是澳門的專業日本海膽 B2B 供應商。"}},
 }
+
+
+_UNI_TXT = "新鮮活海膽需保存於2-4°C冷藏環境，建議收貨後24-48小時內食用以保持風味。板海膽（木盒裝）冷藏可保存3-5天。冷凍海膽須保持於-18°C以下，可保存6-12個月，解凍後需立即使用。"
+JSON_SPECS.update({
+    "akagai-product": {"set": {"description": "日本活赤貝，Anadara broughtonii，活體保溫箱空運，<<akagaiFreq>>直送澳門酒店及日式料理餐廳。握壽司、刺身及軍艦卷食材。"}},
+    "akagai-faq": {"faq": {
+        "澳門哪裡可以批發購買日本活赤貝（Akagai）？": "稻荷環球食品是澳門日本活赤貝的 B2B 批發供應商，赤貝<<akagaiFreq>>從日本產地空運活體直送澳門。供應對象為酒店、日式料理餐廳及 Omakase 壽司店。WhatsApp 查詢：<<phone>>，Email：inariglobal@gmail.com。",
+        "稻荷活赤貝的最低訂購量是多少？如何下單？": "稻荷活赤貝 B2B <<minOrder>>。赤貝空運頻率：<<akagaiFull>>（僅限赤貝，並非全店到貨日），建議提前預訂以確保數量。下單方式：WhatsApp <<phone>> 或 Email inariglobal@gmail.com，稻荷將盡快回覆報價。"}},
+    "uni-faq": {"faq": {
+        "澳門海膽批發價格是多少？": "稻荷環球食品提供批發價格。日本北海道馬糞海膽（エゾバフンウニ）批發價依季節及產地有所浮動；北紫海膽及冷凍板海膽價格更親民。<<minOrder>>。具體批發報價請WhatsApp聯絡：<<phone>>。",
+        "如何保存海膽？新鮮海膽保存期多長？": _UNI_TXT + "稻荷提供完整冷鏈配送，<<route>>，全程溫控（IoT溫度傳感器監控<<temp>>），確保抵達時新鮮。",
+        "澳門海膽供應商推薦哪家？": "稻荷環球食品是澳門日本海膽 B2B 專業供應商。優勢包括：\n- 以北海道馬糞、北紫海膽為主要供應，韓國/加拿大海膽作補充來源\n- 活海膽、板海膽、冷凍海膽三種規格可選\n- <<minOrder>>\n- 供應澳門高端餐廳及五星酒店廚房\n聯絡方式：WhatsApp <<phone>>"}},
+    "wholesale-faq": {"faq": {
+        "日本海膽批發最低訂購量是多少？": "稻荷環球食品<<minOrder>>，中小型餐廳、壽司店、日式料理店均可直接以批發價下單。無論每週訂購1盒板海膽或大量採購活海膽，均可享受批發報價。具體訂購量與價格請WhatsApp聯絡：<<phone>>。",
+        "稻荷環球食品的日本海膽如何配送到澳門？": "稻荷環球食品採用全程冷鏈空運配送，<<route>>，IoT溫度傳感器全程監控（<<temp>>）。定期日本空運班次，確保穩定供貨。"}},
+    "wholesale-service": {"set": {"description": "稻荷環球食品提供澳門日本海膽批發採購服務，以北海道馬糞海膽、紫海膽為主要供應，韓國/加拿大海膽作補充來源，<<minOrder>>，空運直送。"}},
+})
+JSON_SPECS["faq-faq"]["faq"]["可以買到活的日本水產嗎？"] = "可以。稻荷供應活赤貝、活海膽等日本活水產。活水產<<route>>，全程冷鏈活養運輸，確保到貨時依然鮮活。"
+TEMPLATES.update({
+    "akagai-og-desc": '<meta property="og:description" content="日本活赤貝（Akagai）澳門 B2B 批發。日本產地直送，活水保溫箱，赤貝<<akagaiFreq>>空運直送酒店餐廳。">',
+    "wholesale-meta-desc": '<meta name="description" content="稻荷環球食品澳門日本海膽批發，以北海道馬糞海膽、紫海膽為主要供應，韓國/加拿大海膽補充來源，<<minOrder>>，空運直送。廣東話/普通話/英語/日語報價。">',
+    "wholesale-og-desc": '<meta property="og:description" content="北海道馬糞、紫海膽為主要供應，韓國/加拿大補充來源。空運直送，<<minOrder>>。">',
+})
 
 
 def _dparent(d, path, create=False):
@@ -554,6 +596,11 @@ def banned_scan(name, text, V=None):
             rest = view.replace(V["address"], " ").replace(V["address"].translate(SIMPLIFY), " ")
             for m in re.finditer(r"新城市花[園园]", rest):
                 hits.append("%s [address variant] ...%s..." % (name, rest[max(0, m.start() - 20):m.end() + 15]))
+    if name.endswith(".html"):  # inline JS strings can render page text too (hero variants etc.)
+        for sm in re.finditer(r"<script(?![^>]*ld\+json)[^>]*>(.*?)</script>", text, re.S | re.I):
+            for pat, label in BANNED:
+                for m in re.finditer(pat, sm.group(1), re.I):
+                    hits.append("%s [%s, script] ...%s..." % (name, label, sm.group(1)[max(0, m.start() - 25):m.end() + 25]))
     return hits
 
 
