@@ -69,10 +69,15 @@
     "phone": 4,
     "supply": 1
   },
-  "luxury.html": {},
+  "luxury.html": {
+    "arrivalDays": 2,
+    "coldChain": 1
+  },
   "products.html": {},
   "sashimi-grade.html": {
-    "arrivalDays:daycount": 1
+    "arrivalDays": 1,
+    "arrivalDays:daycount": 1,
+    "coldChain": 1
   },
   "sea-urchin-express-macau.html": {},
   "uni.html": {
