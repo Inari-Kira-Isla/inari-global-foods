@@ -1,0 +1,84 @@
+{
+  "brand_slug": "inari-global-foods",
+  "confirmed": "2026-12-09",
+  "facts": {
+    "address": {
+      "fact_key": "address_zh",
+      "lang": "zh-Hant",
+      "updated_at": "2026-06-21",
+      "value": "澳門巴波沙大馬路新城市花園18座地下"
+    },
+    "arrivalDays": {
+      "fact_key": "arrival_days",
+      "lang": "zh-Hant",
+      "updated_at": "2026-12-09",
+      "value": "每週日、週二、週五空運到貨"
+    },
+    "coldChain": {
+      "fact_key": "cold_chain_spec",
+      "lang": "zh-Hant",
+      "updated_at": "2026-06-21",
+      "value": "24小時日本→澳門，IoT溫度傳感器全程監控（2-5°C）"
+    },
+    "deliveryDays": {
+      "fact_key": "delivery_days",
+      "lang": "zh-Hant",
+      "updated_at": "2026-12-09",
+      "value": "每日送貨"
+    },
+    "foundingYear": {
+      "fact_key": "founding_year",
+      "lang": "zh-Hant",
+      "raw": "2012（前身「太平洋」自1999年起經營，2012年稻荷環球食品成立）",
+      "updated_at": "2026-06-21",
+      "value": "2012"
+    },
+    "hours": {
+      "fact_key": "business_hours",
+      "lang": "zh-Hant",
+      "updated_at": "2026-06-21",
+      "value": "週一至六 10:00-18:00"
+    },
+    "minOrder": {
+      "fact_key": "delivery_min_order_wholesale",
+      "lang": "zh-Hant",
+      "updated_at": "2026-12-09",
+      "value": "批發不設最低訂量"
+    },
+    "nameEn": {
+      "fact_key": "brand_name_en",
+      "lang": "en",
+      "updated_at": "2026-06-21",
+      "value": "Inari Global Foods"
+    },
+    "nameZh": {
+      "fact_key": "brand_name_zh",
+      "lang": "zh-Hant",
+      "updated_at": "2026-06-21",
+      "value": "稻荷環球食品"
+    },
+    "phone": {
+      "fact_key": "phone",
+      "lang": "en",
+      "updated_at": "2026-06-21",
+      "value": "+853-6282-3037"
+    },
+    "products": {
+      "fact_key": "flagship_products",
+      "lang": "zh-Hant",
+      "updated_at": "2026-06-21",
+      "value": "北海道馬糞海膽，北海道紫海膽，利尻昆布，北海道扇貝，日本鮮魚"
+    },
+    "supply": {
+      "fact_key": "partnerships",
+      "lang": "zh-Hant",
+      "updated_at": "2026-06-21",
+      "value": "北海道產地，經東京豐洲市場直送；供應澳門高端餐廳及五星酒店廚房"
+    }
+  },
+  "omitted": {
+    "banned": [],
+    "conflicts": []
+  },
+  "source": "public.brand_facts (status=VERIFIED)"
+}
